@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Tesla PMI-80 ESP32 Emulator</title>
+    <!-- Cargar fuente Nunito -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- Carga no bloqueante: sin internet la página se pinta igual con la fuente de reserva -->
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:wght@700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700&display=swap" rel="stylesheet"></noscript>
+
+    <style>
+      :root {
+        --bg-color: #1a1a1a;
+        --panel-bg: #2d2d2d;
+        --led-off: #3a1010;
+        --led-on: #ff1010;
+        --btn-bg: #e0e0e0;
+        --btn-active: #aaaaaa;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background: var(--bg-color);
+        color: white;
+        font-family: "Courier New", Courier, monospace;
+        touch-action: none;
+      }
+
+      /* 1. El nuevo contenedor dicta la regla de "estirar al ancho máximo" */
+      #emulator-wrapper {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch; /* Obliga a los hijos a tener el mismo ancho */
+        width: max-content;   /* El ancho total será el del elemento más ancho */
+        max-width: 95vw;      /* Margen de seguridad para móviles */
+        gap: 30px;            /* Separación entre display y teclado */
+      }
+
+      /* 2. Display: quitamos el width fijo y el margin-bottom */
+      #display-board {
+        display: flex;
+        justify-content: center; /* Centra los dígitos en el espacio sobrante */
+        gap: 15px;
+        padding: 20px;
+        background: var(--panel-bg);
+        border: 2px solid #444;
+        border-radius: 10px;
+        box-shadow: inset 0 0 15px rgba(0,0,0,0.8);
+      }
+
+      /* 3. Área del teclado: le quitamos el width fijo */
+      #keyboard-area {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch; /* Para que la placa de hardware se estire */
+        gap: 20px;
+      }
+
+      /* 4. Placa de hardware: centramos las teclas dentro de su nuevo ancho */
+      .hardware-board {
+        display: flex;
+        justify-content: center; /* Centra las dos cuadrículas */
+        align-items: flex-end; 
+        gap: 40px; 
+        background: var(--panel-bg);
+        padding: 25px;
+        border-radius: 10px;
+        border: 2px solid #444;
+      }
+
+      .digit {
+        position: relative;
+        width: 50px;
+        height: 80px;
+      }
+
+      .seg {
+        fill: var(--led-off);
+        transition: fill 0.05s ease;
+      }
+
+      .seg.on {
+        fill: var(--led-on);
+        filter: drop-shadow(0px 0px 4px var(--led-on));
+      }
+
+      .tk-pad {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 10px;
+      }
+
+      /* Hueco entre los dos grupos de cuatro dígitos, como en la placa */
+      .digit.gap { margin-left: 15px; }
+
+      .key-reset { background: #c0504d !important; color: #fff; }
+
+      /* Asegura centrado idéntico en todos los contenedores emu-pad */
+      .emu-pad {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 10px;
+          background: #1e1e1e;
+          padding: 15px;
+          border-radius: 8px;
+          border: 1px dashed #555;
+          width: 100%; /* Ocupan todo el ancho del contenedor padre */
+      }
+
+      /* Reset para igualar <label> y <button> dentro de .emu-pad */
+      .emu-pad .key-emu {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          margin: 0;
+          box-sizing: border-box;
+          height: 40px; /* Define una altura uniforme para todos los botones del pad */
+      }
+
+      /* Manejo del estado de la carga para que no empuje el centrado */
+      #tape-status {
+          font-size: 0.85rem;
+          color: #aaa;
+      }
+
+      #tape-status:empty {
+          display: none; /* Oculta el span cuando está vacío para no alterar la simetría */
+      }
+
+      .key {
+          padding: 15px 20px;
+          min-width: 60px;
+          border: 2px solid #999;
+          border-radius: 5px;
+        background: var(--btn-bg);
+        color: #111;
+        font-size: 1.2rem;
+        font-weight: bold;
+        cursor: pointer;
+        user-select: none;
+        box-shadow: 2px 2px 0 #111;
+        /* Se añade 'filter' a la transición para un cambio suave */
+        transition: transform 0.08s ease, background 0.08s ease, box-shadow 0.08s ease, filter 0.08s ease;
+      }
+
+      /* Efecto 3D: Elevación al pasar el ratón */
+      .key:hover {
+        transform: translate(-2px, -2px); /* Se eleva en diagonal */
+        box-shadow: 4px 4px 0 #111;        /* La sombra crece para dar profundidad */
+        filter: brightness(1.1);          /* Ligero brillo extra */
+      }
+
+      /* Efecto 3D: Hundimiento al pulsar */
+      .key:active,
+      .key.active {
+        background: var(--btn-active);
+        transform: translate(2px, 2px);   /* Se desplaza hacia la sombra */
+        box-shadow: none;                 /* La sombra desaparece al tocar el fondo */
+        filter: none;
+      }
+
+      .key-special {
+        background: #d4a373 !important;
+            white-space: pre-line; /* Permite interpretar los saltos de línea y <br> */
+    display: inline-flex;  /* O flex / block según tu diseño */
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    line-height: 1.1;      /* Ajusta la separación entre líneas si es necesario */
+      }
+
+      .key-emu {
+        background: #6c7a89 !important;
+        color: white;
+        font-size: 0.9rem;
+        padding: 10px 15px;
+      }
+
+      /* Clase específica para centrado de teclas con símbolos/iconos sin alterar las normales */
+      .key-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+        text-align: center;
+      }
+
+      /* Asegura que el contenedor del botón mantenga centrado flexible */
+      .emu-pad .key-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 1.4rem;
+          padding: 10px 15px;
+      }
+
+      /* Normaliza el comportamiento de la línea base del símbolo */
+      .emu-pad .icon-symbol {
+          display: inline-block;
+          line-height: 1;
+          transform: translateY(0px); /* Puedes afinar con -1px o 1px si tu SO específico lo requiere */
+      }
+
+      /* Oculta el <br> sobrante cuando hay un <small> arriba */
+      .key br {
+          display: none;
+      }
+
+      /* Ajuste fino para la etiqueta <small> */
+      .key small {
+          font-size: 0.65rem;       /* Texto bien pequeño */
+          font-weight: bold;    
+          display: block;          /* Salto de línea único y controlado */
+          line-height: 1;          /* Pega el texto a su propio borde */
+          margin-bottom: 2px;      /* Distancia exacta de 2px con respecto a la letra grande */
+          opacity: 0.85;           /* Ligera transparencia para jerarquía visual */
+      }
+
+      .spacer {
+        /* Espacio vacío para el LED del pad de comandos */
+        visibility: hidden; 
+      }
+
+      .switches-area {
+        display: flex;
+        justify-content: flex-end;
+        gap: 40px;
+        width: 100%;
+        padding-right: 30px;
+        margin-bottom: -15px;
+        z-index: 10;
+      }
+
+      .toggle-switch {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        color: #ccc;
+        font-size: 0.9rem;
+        font-weight: bold;
+      }
+
+      .switch-lever {
+        width: 24px;
+        height: 48px;
+        background: #444;
+        border: 2px solid #111;
+        border-radius: 4px;
+        margin-top: 5px;
+        position: relative;
+        cursor: pointer;
+        box-shadow: inset 2px 2px 5px rgba(0,0,0,0.6);
+      }
+
+      .switch-lever::after {
+        content: '';
+        position: absolute;
+        width: 100%;
+        height: 50%;
+        background: #bbb;
+        border-bottom: 3px solid #777;
+        top: 0;
+        left: 0;
+        border-radius: 2px;
+        transition: top 0.1s ease-in-out;
+      }
+
+      .toggle-switch.on .switch-lever::after {
+        top: 50%;
+        border-bottom: none;
+        border-top: 3px solid #777;
+      }
+
+      .led-spacer {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+      }
+
+      .led {
+        width: 16px;
+        height: 16px;
+        background: #3a0000;
+        border-radius: 50%;
+        box-shadow: inset -2px -2px 4px rgba(0,0,0,0.6), 0 0 2px #000;
+        transition: background 0.1s, box-shadow 0.1s;
+      }
+
+      .led.on {
+        background: #ff1010;
+        box-shadow: inset -2px -2px 4px rgba(0,0,0,0.2), 0 0 8px #ff1010, 0 0 15px #ff1010;
+      }
+
+      #status {
+        margin-top: 20px;
+        font-size: 0.9rem;
+        color: #888;
+      }
+
+      /* Contenedor principal para alinear a la derecha */
+      #footer-container {
+        width: 100%; /* Mismo ancho que el teclado para alinear perfecto */
+        text-align: right; /* Alineación a la derecha */
+        margin-top: -15px;
+        margin-bottom: 0px;
+        color: #aaaaaa; /* Color gris para el texto "by" */
+        font-size: 1rem; /* Tamaño de fuente normal de la página para el "by" */
+      }
+
+      /* Estilos exclusivos para el enlace (minibots) */
+      .nunito-logo {
+        font-family: 'Nunito', 'Trebuchet MS', Verdana, sans-serif;
+        font-size: 2rem; /* Tamaño más grande para destacar el logo */
+        font-weight: 700;
+        color: #ffffff; /* Color de "mini" */
+        letter-spacing: -1px;
+        text-decoration: none; /* Quita el subrayado del enlace */
+        margin-left: 8px; /* Separación entre "by" y el logo */
+        transition: opacity 0.2s ease;
+        vertical-align: middle; /* Alinea ópticamente el logo grande con el texto pequeño */
+      }
+
+      /* Efecto al pasar el ratón por encima del enlace */
+      .nunito-logo:hover {
+        opacity: 0.8;
+      }
+      
+      .nunito-logo .teal-text {
+        color: #00bfa5; /* Color verde/azulado de "bots" */
+      } 
+    
+      /* --- PMI-80A: casete --- */
+      .side-pad {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        background: #1e1e1e;
+        padding: 15px;
+        border-radius: 8px;
+        border: 1px dashed #555;
+        width: 100%;
+      }
+      .side-pad h3 { margin: 0; font-size: 0.95rem; color: #ccc; }
+      .hint { font-size: 0.8rem; color: #888; }
+      .tape-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; border-bottom: 1px solid #333; font-size: 0.9rem; }
+      .tape-row .grow { flex: 1; }
+      .tape-row a { color: #9ad; }
+      .tape-row button { font: inherit; font-size: 0.8rem; padding: 2px 8px; cursor: pointer; }
+      .tape-up { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .tape-up input[type=number] { width: 70px; padding: 6px; background: #111; color: #fff; border: 1px solid #555; border-radius: 4px; font: inherit; }
+      details summary { cursor: pointer; color: #ccc; }
+      #display-board { gap: 10px; }
+      .pmi-pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+      .key small { display: block; }
+
+      /* Ancho del conjunto = el del bloque más ancho entre el display y la placa del teclado.
+         El resto de bloques (HEX, casete, ayuda, pie) se estiran a ese ancho pero no lo aumentan:
+         "width: 0; min-width: 100%" hace que no cuenten al calcular el ancho natural, y su texto se
+         reparte en varias líneas si hace falta. */
+      .emu-pad, .side-pad, .hint, #footer-container {
+        width: 0;
+        min-width: 100%;
+        box-sizing: border-box;
+      }
+      .hint { overflow-wrap: anywhere; }
+      #tape-status { min-width: 0; overflow-wrap: anywhere; text-align: center; }
+    </style>
+  </head>
+  <body>
+      <h2 id="title">&nbsp;</h2>
+
+      <div id="emulator-wrapper">
+          <div id="display-board"></div>
+
+          <div id="keyboard-area">
+            <div class="hardware-board">
+              <div class="pmi-pad">
+                <button class="key key-reset" data-key="reset" data-sc="z">RE</button>
+                <button class="key key-reset" data-key="int" data-sc="i">I</button>
+                <button class="key key-special" data-key="ex" data-sc="x">EX</button>
+                <button class="key key-special" data-key="r" data-sc="r">R</button>
+                <button class="key key-special" data-key="br" data-sc="q">BR</button>
+
+                <button class="key" data-key="c" data-sc="c">C</button>
+                <button class="key" data-key="d" data-sc="d">D</button>
+                <button class="key" data-key="e" data-sc="e">E</button>
+                <button class="key" data-key="f" data-sc="f">F</button>
+                <button class="key key-special" data-key="m" data-sc="m">M</button>
+
+                <button class="key" data-key="8" data-sc="8">8</button>
+                <button class="key" data-key="9" data-sc="9">9</button>
+                <button class="key" data-key="a" data-sc="a">A</button>
+                <button class="key" data-key="b" data-sc="b">B</button>
+                <button class="key key-special" data-key="l" data-sc="l">L</button>
+
+                <button class="key" data-key="4" data-sc="4">4</button>
+                <button class="key" data-key="5" data-sc="5">5</button>
+                <button class="key" data-key="6" data-sc="6">6</button>
+                <button class="key" data-key="7" data-sc="7">7</button>
+                <button class="key key-special" data-key="s" data-sc="s">S</button>
+
+                <button class="key" data-key="0" data-sc="0">0</button>
+                <button class="key" data-key="1" data-sc="1">1</button>
+                <button class="key" data-key="2" data-sc="2">2</button>
+                <button class="key" data-key="3" data-sc="3">3</button>
+                <button class="key key-special" data-key="eq" data-sc="Intro">=</button>
+              </div>
+            </div>
+
+            <div class="emu-pad">
+              <label class="key key-emu key-icon" for="hex-file-input" id="hex-btn" style="cursor:pointer;" title="Cargar un archivo Intel HEX en la RAM">HEX</label>
+              <input type="file" id="hex-file-input" accept=".hex,.ihx,.ihex,.txt, text/plain" style="display:none;" />
+              <span id="tape-status" role="status" aria-live="polite">Selecciona un archivo Intel HEX</span>
+            </div>
+
+            <div class="side-pad">
+              <details id="tape-box">
+                <summary>Casete: <span id="tape-count">0</span> bloques (teclas S y L del monitor)</summary>
+                <div id="tape-list" style="margin-top:8px;"></div>
+                <div class="tape-up" style="margin-top:10px;">
+                  <label class="key key-emu key-icon" for="tape-file" style="cursor:pointer;">Subir .bin</label>
+                  <input type="file" id="tape-file" accept=".bin" style="display:none;" />
+                  <label>como bloque <input type="number" id="tape-n" min="0" max="255" value="0" /></label>
+                </div>
+              </details>
+            </div>
+
+            <!-- span class="hint">Teclado del ordenador: 0-9, A-F, L, M, S, R · X = EX · Q = BR · Z = RE · I = interrupción · Intro = «=». La primera tecla tras RE solo descarta el saludo.</span--!>
+          </div>
+          <div id="footer-container">
+              by <a href="https://minibots.wordpress.com" class="nunito-logo">mini<span class="teal-text">bots</span></a>
+          </div>
+
+      </div>
+
+      <div id="status">Desconectado</div>
+
+    <script>
+      const NDIG = 9;
+
+      // Modelo (PMI-80 o PMI-80A) según la ROM con la que se compiló el firmware: lo da /info.
+      let modelName = 'PMI-80';
+      async function loadInfo() {
+        try {
+          const response = await fetch('/info', { cache: 'no-store' });
+          if (response.ok) {
+            const data = await response.json();
+            if (data.model) modelName = data.model;
+          }
+        } catch (_) { /* firmware sin /info: se queda el nombre genérico */ }
+        document.getElementById('title').textContent = `Tesla ${modelName}`;
+        document.title = `Tesla ${modelName} ESP32 Emulator`;
+      }
+      const displayBoard = document.getElementById('display-board');
+      const statusDiv = document.getElementById('status');
+      const tapeStatus = document.getElementById('tape-status');
+      const digitSVG = `
+        <svg viewBox="0 0 57 80" width="100%" height="100%" aria-hidden="true">
+          <polygon class="seg" data-bit="0" points="11,2 45,2 41,10 15,10" />
+          <polygon class="seg" data-bit="1" points="47,4 47,35 39,31 39,12" />
+          <polygon class="seg" data-bit="2" points="47,43 47,74 39,66 39,47" />
+          <polygon class="seg" data-bit="3" points="11,76 45,76 41,68 15,68" />
+          <polygon class="seg" data-bit="4" points="9,43 9,74 17,66 17,47" />
+          <polygon class="seg" data-bit="5" points="9,4 9,35 17,31 17,12" />
+          <polygon class="seg" data-bit="6" points="13,39 43,39 39,44 17,44" />
+        </svg>
+      `;
+      for (let i = 0; i < NDIG; ++i) {
+        const div = document.createElement('div');
+        div.className = 'digit';
+        div.id = 'digit-' + i;
+        div.innerHTML = digitSVG;
+        displayBoard.appendChild(div);
+      }
+
+      let ws = null;
+      let reconnectTimer = null;
+      let reconnectDelayMs = 1000;
+      let lastMessageAt = 0;
+
+      // Modo nativo (PC): el servidor no tiene WebSocket y ofrece /display y /key por HTTP.
+      // Si el WebSocket falla, se prueba una vez /display y, si responde, se pasa a sondeo.
+      let pollMode = false;
+      let probed = false;
+
+      function handleState(message) {
+        if (Array.isArray(message.d) && message.d.length === NDIG) updateDisplay(message.d);
+        if (typeof message.r === 'number' && message.r !== tapeRev) refreshTape(message.r);
+      }
+
+      async function pollOnce() {
+        try {
+          const response = await fetch('/display', { cache: 'no-store' });
+          handleState(await response.json());
+          statusDiv.textContent = `Conectado al emulador ${modelName} (HTTP)`;
+          statusDiv.style.color = '#4caf50';
+        } catch (error) {
+          statusDiv.textContent = 'Desconectado. Reintentando...';
+          statusDiv.style.color = '#f44336';
+        }
+      }
+
+      async function probePolling() {
+        probed = true;
+        try {
+          const response = await fetch('/display', { cache: 'no-store' });
+          if (!response.ok) return;
+        } catch (error) {
+          return;
+        }
+        pollMode = true;
+        if (reconnectTimer !== null) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        pollOnce();
+        setInterval(pollOnce, 100);
+      }
+
+      function scheduleReconnect() {
+        if (pollMode) return;
+        if (reconnectTimer !== null) return;
+        statusDiv.textContent = 'Desconectado. Reconectando...';
+        statusDiv.style.color = '#f44336';
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connectWebSocket();
+        }, reconnectDelayMs);
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 10000);
+      }
+
+      function connectWebSocket() {
+        if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
+          return;
+        }
+
+        const wsUrl = `ws://${window.location.host}/ws`;
+        let socket;
+        try {
+          socket = new WebSocket(wsUrl);
+        } catch (error) {
+          scheduleReconnect();
+          return;
+        }
+        ws = socket;
+
+        socket.onopen = () => {
+          if (ws !== socket) return;
+          reconnectDelayMs = 1000;
+          lastMessageAt = Date.now();
+          statusDiv.textContent = `Conectado al emulador ${modelName}`;
+          statusDiv.style.color = '#4caf50';
+        };
+
+        socket.onclose = () => {
+          if (ws === socket) ws = null;
+          releaseAll();
+          if (!pollMode && !probed) probePolling();
+          scheduleReconnect();
+        };
+
+        socket.onerror = () => {
+          if (ws === socket && socket.readyState !== WebSocket.CLOSED) {
+            socket.close();
+          }
+        };
+
+        socket.onmessage = (event) => {
+          if (ws !== socket) return;
+          lastMessageAt = Date.now();
+          try {
+            handleState(JSON.parse(event.data));
+          } catch (error) {
+            console.error('JSON invalido recibido:', error);
+          }
+        };
+      }
+
+      // El ESP32 envía el estado del display periódicamente. Si dejan de llegar
+      // datos, cerramos el socket atascado y dejamos que se vuelva a conectar.
+      setInterval(() => {
+        if (pollMode) return;
+        if (ws && ws.readyState === WebSocket.OPEN &&
+            Date.now() - lastMessageAt > 12000) {
+          ws.close();
+        } else if (!ws || ws.readyState === WebSocket.CLOSED) {
+          scheduleReconnect();
+        }
+      }, 5000);
+
+      function updateDisplay(digits) {
+        digits.forEach((value, index) => {
+          const digitElement = document.getElementById('digit-' + index);
+          if (!digitElement) return;
+          digitElement.querySelectorAll('.seg').forEach((segment) => {
+            const bitMask = 1 << Number(segment.getAttribute('data-bit'));
+            segment.classList.toggle('on', (Number(value) & bitMask) !== 0);
+          });
+        });
+      }
+
+      // ---------- teclado ----------
+      const held = new Set();
+      function sendKey(key, pressed) {
+        if (pollMode) {
+          fetch(`/key?k=${encodeURIComponent(key)}&p=${pressed ? 1 : 0}`, { method: 'POST' }).catch(() => {});
+        } else if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ key, pressed }));
+        }
+      }
+      const keyButtons = {};
+      function setHeld(key, down) {
+        if (down === held.has(key)) return;
+        if (down) held.add(key); else held.delete(key);
+        if (keyButtons[key]) keyButtons[key].classList.toggle('active', down);
+        sendKey(key, down);
+      }
+      function releaseAll() { [...held].forEach((k) => setHeld(k, false)); }
+
+      document.querySelectorAll('.key[data-key]').forEach((button) => {
+        const key = button.getAttribute('data-key');
+        keyButtons[key] = button;
+        const sc = button.getAttribute('data-sc');
+        if (sc && sc.toLowerCase() !== button.textContent.trim().toLowerCase()) {
+          button.innerHTML = `<small>${sc}</small>${button.textContent}`;
+        }
+        button.addEventListener('pointerdown', (event) => { event.preventDefault(); setHeld(key, true); });
+        button.addEventListener('pointerup', (event) => { event.preventDefault(); setHeld(key, false); });
+        button.addEventListener('pointerleave', () => setHeld(key, false));
+        button.addEventListener('pointercancel', () => setHeld(key, false));
+      });
+
+      // Teclado del ordenador (como en el emulador original)
+      const KEYMAP = { '0':'0','1':'1','2':'2','3':'3','4':'4','5':'5','6':'6','7':'7','8':'8','9':'9',
+        a:'a', b:'b', c:'c', d:'d', e:'e', f:'f', l:'l', m:'m', s:'s', r:'r', x:'ex', q:'br', z:'reset', i:'int',
+        enter:'eq', '=':'eq' };
+      window.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+        const key = KEYMAP[e.key.toLowerCase()];
+        if (key) { e.preventDefault(); if (!e.repeat) setHeld(key, true); }
+      });
+      window.addEventListener('keyup', (e) => {
+        const key = KEYMAP[e.key.toLowerCase()];
+        if (key) setHeld(key, false);
+      });
+      window.addEventListener('blur', releaseAll);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+
+      // ---------- HEX ----------
+      async function readJson(response) {
+        try { return await response.json(); }
+        catch (_) { return { ok: false, error: `Respuesta HTTP ${response.status}` }; }
+      }
+
+      // El botón HEX abre un archivo Intel HEX local y lo sube al emulador, que lo escribe en la RAM.
+      // El servidor valida todos los registros y checksums antes de escribir en memoria.
+      const hexFileInput = document.getElementById('hex-file-input');
+      hexFileInput.addEventListener('change', async () => {
+        const file = hexFileInput.files && hexFileInput.files[0];
+        if (!file) return;
+        tapeStatus.textContent = `Cargando ${file.name}...`;
+        try {
+          const response = await fetch('/hex/upload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Filename': encodeURIComponent(file.name) },
+            body: await file.text()
+          });
+          const result = await readJson(response);
+          if (!response.ok || !result.ok) throw new Error(result.error || `Error HTTP ${response.status}`);
+          tapeStatus.textContent = `HEX cargado: ${file.name} (${result.bytes} bytes desde ${result.start}h). Pulsa EX, teclea la dirección y =.`;
+          statusDiv.style.color = '#4caf50';
+        } catch (error) {
+          console.error('[HEX] error al cargar:', error);
+          tapeStatus.textContent = `Error HEX: ${error.message}`;
+          statusDiv.style.color = '#f44336';
+        }
+        hexFileInput.value = '';
+      });
+
+      // ---------- casete ----------
+      // Los bloques que graba el monitor (tecla S) viven en el ESP32 (LittleFS); la web los lista,
+      // los baja, los sube y los borra. El número de revisión llega con cada estado del display.
+      let tapeRev = -1;
+      const tapeList = document.getElementById('tape-list');
+      const tapeCount = document.getElementById('tape-count');
+      async function refreshTape(rev) {
+        if (typeof rev === 'number') tapeRev = rev;       // evita repetir la petición mientras llega
+        try {
+          const data = await (await fetch('/tape', { cache: 'no-store' })).json();
+          tapeRev = data.rev;
+          tapeCount.textContent = data.blocks.length;
+          tapeList.innerHTML = data.blocks.length ? '' : '<span class="hint">No hay bloques guardados.</span>';
+          for (const b of data.blocks) {
+            const row = document.createElement('div');
+            row.className = 'tape-row';
+            row.innerHTML = `<span class="grow">Bloque ${b.n} · ${b.size} bytes</span>` +
+                            `<a href="/tape/get?n=${b.n}" download="pmi_${b.n}.bin">bajar</a>`;
+            const del = document.createElement('button');
+            del.textContent = 'borrar';
+            del.onclick = async () => { await fetch(`/tape/del?n=${b.n}`, { method: 'POST' }); refreshTape(); };
+            row.appendChild(del);
+            tapeList.appendChild(row);
+          }
+          if (data.last) tapeStatus.textContent = data.last;
+        } catch (_) { /* se reintenta con el siguiente cambio de revisión */ }
+      }
+
+      document.getElementById('tape-file').addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        const n = Math.max(0, Math.min(255, parseInt(document.getElementById('tape-n').value, 10) || 0));
+        try {
+          const response = await fetch(`/tape/put?n=${n}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: await file.arrayBuffer()
+          });
+          const result = await readJson(response);
+          if (!response.ok || !result.ok) throw new Error(result.error || `Error HTTP ${response.status}`);
+        } catch (error) {
+          tapeStatus.textContent = `Casete: ${error.message}`;
+        }
+        refreshTape();
+      });
+
+      loadInfo().then(() => { connectWebSocket(); refreshTape(); });
+    </script>
+  </body>
+</html>
